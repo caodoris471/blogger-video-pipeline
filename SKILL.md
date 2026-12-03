@@ -38,11 +38,11 @@ metadata:
    4. Whisper 转写（CPU int8，约 5-20x 实时）
    5. 生成 MD + AI 提炼（6 模块填满、零 placeholder）
    6. **改写新视频脚本**：基于转写结果，生成同主题/同内容但**全新表达**的视频脚本（新标题 + 新口播文案），独立存放到 `04-原视频脚本改写/`
-   7. **（仅视频号）卸载/清理**：跑 `wx_video_download.exe uninstall` + 杀残留进程 + 三态验证
+   7. **（仅视频号·方案A）收尾**：DataXAPI 转写完成后生成 MD + 总索引（无证书/代理残留，无需卸载）
 
 输出位置/形式不问了，直接走「标准项目目录结构」默认值。
 
-> **🔴 视频号任务：收到请求后直接跳 `references/platform-wxchannels.md`，以 `scripts/wx_pipeline.py` 获取候选视频，完成无水印复核与 promote 后加 `--skip-download` 续跑；Agent 操作工具，不让用户逐条点下载。**
+> **🔴 视频号任务：收到请求后直接跳 `references/platform-wxchannels.md`，按两方案执行——方案 A 用 `scripts/wx_dataxapi.py` 全自动（DataXAPI 付费，可下载视频+逐字稿）；方案 B 用户转发视频给元宝取口播文案（免费，仅文字，无视频文件）。**
 
 ## 适用边界
 
@@ -53,7 +53,7 @@ metadata:
 
 | 状态 | 平台 | 可达性 | 实测归档 | 文档 |
 |---|---|---|---|---|
-| ✅ | **微信视频号** | 🟢 **已全自动**（工具 HTTP API 批量拉 + 直链下载 + decrypt 解密） | ✅ **115 条清单 / 44 条实抓「跨境卷王 CC」；172 条清单 / 近 7 天 5 条「人物榜LOOK」** | **`references/platform-wxchannels.md`（唯一标准，不得改流程）** |
+| ✅ | **微信视频号** | 🟡 **付费 DataXAPI（可下载+逐字稿）/ 免费元宝（仅逐字稿）** —— 微信4.0后免费全自动已死 | ✅ **62 条清单 / 44 条转写「周亮聊品牌出海」（DataXAPI）** | **`references/platform-wxchannels.md`（唯一标准）** |
 | ✅ | 小红书 | 🟡 半封闭 → MediaCrawler | ✅ 29 条「hongfamonvAI」 | `references/platform-xhs.md` |
 | ✅ | B站 | 🟡 半封闭（web search 兜底） | ✅ 3 条「老师好叫我何同学」 | `references/platform-bilibili.md` |
 | ✅ | 快手 | 🟡 半封闭 → MediaCrawler patch | ✅ 17 条「唐子棋」 | `references/platform-ks.md` |
@@ -74,7 +74,7 @@ metadata:
 | 4 | **🔴 完整视频双落 mp4+m4a** | 先下载并验收完整无水印视频，再从同一个本地文件用 FFmpeg 抽 m4a；**禁只下音频**（2026-09-13 TikTok 教训，二次剪辑必须有 mp4） |
 | 5 | **🔴 落盘用绝对路径** | subprocess yt-dlp `-o "xxx.mp4"` 必须 `str(VIDEO_DIR / "xxx.mp4")` 绝对路径 + `cwd=VIDEO_DIR`，否则 mp4 漏到项目根目录（跨项目经验，已加进 `~/.workbuddy/MEMORY.md`） |
 | 6 | **🔴 JSON 数字字段必须 int 转** | MediaCrawler jsonl 里 `liked_count`/`play_count` 是字符串，直接 `int(v.get('k', 0) or 0)` 转 int；否则字符串比较会漏筛（2026-09-13 抖音「23,800 点赞」被漏的教训） |
-| 7 | **🔴 视频号必须全自动，禁用旧版 `md_generator.py`（已废弃，本包不再提供）** | 视频号唯一入口 `scripts/wx_pipeline.py`（搜账号→翻页拉全量→直链下载→decrypt→Whisper→分时段 MD）。**禁止让用户点视频/点下载按钮**（2026-09-14 让用户点了 3 次只拿到 1 条的教训）。**禁止用旧版 `md_generator.py`（已废弃，本包不再提供）**（会把多段 SRT 合并成一坨、头部错挂博主名、还会被后台反复覆盖成占位版）——视频号一律用 pipeline 内建 `step_md()` |
+| 7 | **🔴 视频号按 `references/platform-wxchannels.md` 两方案执行（2026-12-04 起）** | 微信 4.0 后旧 `wx_channels_download` 页面注入已失效。**方案 A（付费 DataXAPI）**：`scripts/wx_dataxapi.py --nickname ... --project ... --since ...`，可下载视频+逐字稿，Agent 全自动。**方案 B（免费元宝）**：用户转发视频给元宝取口播文案，Agent 整理成 MD，仅文字。**禁止**再用旧版 `wx_pipeline.py`/`md_generator.py`（已随微信升级失效） |
 | 8 | **🔴 改写语气必须提前问（不准套默认）** | **下载/转写开工前**用 AskUserQuestion 问一次语气：情感共鸣型 / 犀利观点型 / 干货拆解型 / 人物故事型 / 种草带货型。**每个新博主必问**，同一博主重复扒取沿用上次选择。注意边界：**执行细节（装证书、点按钮、跑几步、输出目录）全自动不问 ≠ 输出语气可以不问**——后者是用户要的结果形态，必须确认（2026-09-14 用户明确要求「语气还是要问的，我指的是下载转写的全过程不用问」） |
 | 9 | **🔴 04 交付前必跑差异验收脚本** | `python scripts/verify_rewrite_distinct.py <项目根>`（加 `--strict` 收紧）。判定：整行抄自 03 = 0、最长连续相同字符 ≤15、8-gram 重合 ≤15%、占位话术 = 0、主体 ≥8 行。**exit≠0 一律重写，不许带 FAIL 交付** |
 
@@ -259,7 +259,7 @@ target = re.sub(r'\.{2,}\.mp4$', '.mp4', f"{seq:03d}-{safe_title}.mp4")
 | YouTube | 🟡 半封闭（代理 + cookie） | yt-dlp 拿列表+元数据+音频；中国大陆需本地代理 + 登录 cookie 绕过 bot 验证 |
 | TikTok | 🟡 半封闭 | yt-dlp 抓主页列表；风控严，全量需登录 cookie |
 | Instagram | 🟡 半封闭 | instaloader 抓全量 Reels/帖子（需 `pip install instaloader`，登录更稳） |
-| 微信视频号 | 🟢 **全自动** | **唯一路径：`scripts/wx_pipeline.py` 一条命令跑完**（搜账号 → 翻页拉全量清单 → 直链下载 → decrypt 解密 → Whisper → 分时段 MD）。用户唯一动作：PC 微信打开过视频号页面。完整标准见 `references/platform-wxchannels.md` |
+| 微信视频号 | 🟡 半封闭（第三方 API） | **两方案见 `references/platform-wxchannels.md`**：A = DataXAPI 付费全自动（`scripts/wx_dataxapi.py`，可下载+逐字稿）；B = 元宝免费手动（仅文字） |
 | 抖音 | 🟡 半封闭 | 需登录态/第三方数据平台（推荐新抖、蝉妈妈，付费） |
 | 小红书 | 🟡 → ✅ MediaCrawler | 走 MediaCrawler + Playwright，完整流程见 `references/platform-xhs.md`；**分批抓取 ≤30 条/批** |
 | 快手 | 🟡 → ✅ MediaCrawler（patch） | MediaCrawler + patch `kuaishou/login.py` 登录 xpath + 先 navigate 到 profile；分批抓取 ≤30 条/批，完整流程见 `references/platform-ks.md` |
@@ -281,11 +281,11 @@ target = re.sub(r'\.{2,}\.mp4$', '.mp4', f"{seq:03d}-{safe_title}.mp4")
 | `generate_md_timed.py` | 通用分时段逐字稿 MD（全平台） | `python generate_md_timed.py --srt-dir <转写结果> --md-dir <逐字稿MD> --author <博主> --platform <平台>` |
 | `extract_rewrite_script.py` | 改写脚本提取 | `scripts/extract_rewrite_script.py` |
 | **`verify_rewrite_distinct.py`** | **🔴 04 vs 03 差异验收闸门（交付前必跑，exit≠0 = 重写）** | `python scripts/verify_rewrite_distinct.py <项目根> [--strict]` |
-| **`wx_pipeline.py`** | **视频号一键全自动**（不拷进项目，直接在 skill 目录跑，传 `--project`） | `scripts/wx_pipeline.py` |
+| **`wx_dataxapi.py`** | **视频号 DataXAPI 全自动**（不拷进项目，直接在 skill 目录跑，传 `--project`） | `scripts/wx_dataxapi.py` |
 
 每个脚本拷贝后只改头部 `BASE_DIR`、`SRC_DIR`、`DST_DIR` 和 `generate_md()` 里的博主名/来源字段。
 
-> **🔴 视频号任务不走本步骤的脚本拷贝**：直接跑 `scripts/wx_pipeline.py`（带 `--project` 参数），它会自动建好全部目录并跑完 8 步，见 `references/platform-wxchannels.md`。
+> **🔴 视频号任务不走本步骤的脚本拷贝**：直接跑 `scripts/wx_dataxapi.py`（带 `--project` 等参数），它会自动建目录并跑完「找号→拉清单→转写→MD」，见 `references/platform-wxchannels.md`。
 
 ### 步骤 3：获取视频（按平台分路径）
 
@@ -293,7 +293,7 @@ target = re.sub(r'\.{2,}\.mp4$', '.mp4', f"{seq:03d}-{safe_title}.mp4")
 - **YouTube**：**完整流程见 `references/platform-youtube.md`**。中国大陆环境下必须同时满足 **本地代理 + 登录 cookie**（`--cookies-from-browser chrome` 或 `--cookies cookies.txt`），否则单视频会触发 Google bot 验证（`Sign in to confirm you’re not a bot`）。先用 `yt-dlp --flat-playlist` 拿列表，再对命中视频单独提取 `view_count`/`upload_date`，最后用 `yt-dlp -f bestaudio` 下载音频。**视频归集**：下载到 `<项目>/raw_downloads/`，然后跑 `99-生成脚本/collect_videos_youtube.py` 按 `video_id` 归集到 `02-Whisper转写/视频源文件/`。
 - **TikTok**：`yt-dlp https://www.tiktok.com/@<user>` 抓主页视频列表 + 下载；风控严、点赞数不稳，先小规模实测再定（可引导用户提供登录 cookie）。
 - **Instagram**：`instaloader --login <你的账号> --no-pictures profile <目标@user>` 抓全量 Reels/帖子 + 元数据（点赞数）；首次需 `pip install instaloader`。备选 `yt-dlp` 单条下载。
-- **微信视频号**：🔴 **按 `references/platform-wxchannels.md` 执行，不要临场发挥**。唯一入口 `scripts/wx_pipeline.py`（一条命令全自动）。**禁止让用户手动点视频/点下载按钮**——这是 2026-09-14 的重大误区，工具自带完整 HTTP API 可批量抓全量。要点：翻页字段 `lastBuffer`、username 在 `infoList[i].contact.username`、直链下载后必须 `POST /api/channels/decrypt?filepath=&key=` 解密、**禁用旧版 `md_generator.py`（已废弃，本包不再提供）**（会把逐字稿合并成一坨 + 错挂博主名）。**视频归集**：pipeline 写待验目录，复核并 promote 后才进入正式素材目录。
+- **微信视频号**：🔴 **按 `references/platform-wxchannels.md` 执行，不要临场发挥**。微信 4.0 后旧注入方案已死，只剩两方案：A = `scripts/wx_dataxapi.py`（DataXAPI 付费，可下载视频+逐字稿，Agent 全自动）；B = 用户转发视频给元宝取口播文案（免费，仅文字）。**禁止再用旧版 `wx_pipeline.py`/`md_generator.py`。**
 - **抖音**：Web 端通常需登录 cookie；可引导用户用第三方平台（新抖/蝉妈妈）导出视频列表 CSV，再走下载链路。
 - **小红书**：**完整流程见 `references/platform-xhs.md`**。使用 MediaCrawler（GitHub 50k+ stars）+ Playwright 持久化登录态。**分批抓取 ≤30 条/批**，间隔 60-90s。首次需用户扫码登录（**必须 App 上点"登录"确认**，否则 120s 超时）。**视频归集**：MediaCrawler 把视频下载到 `<MediaCrawler>/data/xhs/videos/<note_id>.mp4`，跑 `99-生成脚本/collect_videos_xhs.py` 按 `note_id_to_seq.json` 归集到 `02-Whisper转写/视频源文件/`。
 - **快手**：**完整流程见 `references/platform-ks.md`**。复用小红书 MediaCrawler 方案，但需要 patch `media_platform/kuaishou/login.py`：把 `<p>登录</p>` xpath 改成 `<span class="sidebar-login-button">`，且首次登录需先 `goto("https://www.kuaishou.com/profile/<id>")` 才能看到登录按钮（主页 `/?isHome=1` 不显示）。Whisper 偏好繁体，generate_md.py 加 `pip install zhconv` 后转简体。**视频归集**：下载到 MediaCrawler `data/kuaishou/videos/`，然后跑 `scripts/collect_videos_ks.py` 自动按 photo_id 归集到 `02-Whisper转写/视频源文件/`。
@@ -394,9 +394,11 @@ C:/Users/<你的用户名>/.workbuddy/binaries/python/envs/whisper/Scripts/pytho
 **问题 5 选了「保留」或「不关心」→ 跳过本步骤**（被动等待清理指令）
 **问题 5 选了「跑完即清」→ 立即执行对应平台清理**
 
-#### 7.1 视频号清理（按需触发）
+#### 7.1 视频号清理（按需触发 · ⚠️ 仅旧方案需要）
 
-视频号用的是 MITM 代理 + 自签证书，跑完任务必须清理（删除证书 + 关闭代理），否则会一直影响其它网络请求。
+> **微信 4.0 后走 DataXAPI 方案 A 无证书/代理，无需本步骤**；只有历史遗留仍装了旧 `wx_channels_download` 证书/代理时才需清理。
+
+视频号旧方案用的是 MITM 代理 + 自签证书，跑完任务必须清理（删除证书 + 关闭代理），否则会一直影响其它网络请求。
 
 **触发关键词例**：「帮我删掉视频号的证书」「下次使用的时候我再安装」
 
@@ -478,10 +480,10 @@ rm -rf "<MediaCrawler>/browser_context/"
 | `scripts/collect_videos_bilibili.py` | B站：从 yt-dlp raw_downloads 归集 + 重命名 | `python collect_videos_bilibili.py` |
 | `scripts/collect_videos_ks.py` | 快手：从 MediaCrawler kuaishou videos 目录归集 + 重命名 | `python collect_videos_ks.py` |
 | `scripts/collect_videos_youtube.py` | YouTube：从 yt-dlp `raw_downloads/` 按 `video_id` 归集 + 重命名 | `python collect_videos_youtube.py` |
-| `scripts/wx_pipeline.py` | **视频号一键全自动流水线**（搜账号→翻页拉全量→直链下载→decrypt→Whisper→分时段 MD→总索引） | `python wx_pipeline.py --nickname "..." --author "..." --spid "..." --project "..." [--days 365\|--all]`（**用 whisper venv 的 python 跑**） |
+| `scripts/wx_dataxapi.py` | **视频号 DataXAPI 全自动流水线**（找号→拉清单→过滤→转写→分时段 MD→索引，可 `--download` 下载视频） | `python wx_dataxapi.py --nickname "..." --project "..." --since YYYY-MM-DD --api-key dx_... [--download]` |
 | `scripts/transcribe_with_whisper.py` | Whisper 批量转写（CPU int8，国内镜像） | `python transcribe_with_whisper.py` |
 | `scripts/generate_md_timed.py` | SRT → **分时段**逐字稿 MD（全平台通用，无占位块） | `python generate_md_timed.py --srt-dir ... --md-dir ...` |
-| `scripts/wx_pipeline.py` | 视频号一条命令全自动（含内建 `step_md()`） | `python wx_pipeline.py --nickname ... --project ...` |
+| `scripts/wx_pipeline.py` | ⚠️ 已废弃（微信4.0后失效，历史遗留） | 改用 `scripts/wx_dataxapi.py` |
 | `scripts/verify_rewrite_distinct.py` | 改写差异验收闸门（交付前必跑，exit≠0 一票否决） | `python verify_rewrite_distinct.py <项目根>` |
 | `scripts/extract_rewrite_script.py` | 从 03 MD 提取改写脚本到 04 目录 | `python extract_rewrite_script.py` |
 | **`scripts/verify_rewrite_distinct.py`** | **🔴 改写差异验收（交付前必跑，见铁律 3/9）** | `python verify_rewrite_distinct.py <项目根> [--strict]` |

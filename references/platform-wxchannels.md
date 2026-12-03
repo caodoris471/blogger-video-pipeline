@@ -1,207 +1,129 @@
-# 微信视频号 · 自动抓取与无水印复核（2026-11-06 更新）
+# 微信视频号 · 两种抓取方案（2026-12-04 更新）
 
-> **2026-11-06 无水印要求：** 下载先进入 `01_过程稿_临时资料/无水印待验/`，逐条全片复核，通过后才能转写与交付。优先使用 [免费本机工具路线](open-source-downloaders.md)，失败换源及验收执行 [无水印下载规范](watermark-free-download.md)；下方历史案例的下载成功不代表已验无水印。
-
-> **🔴 本文件是视频号任务的唯一执行标准。任何视频号任务，以 `scripts/wx_pipeline.py` 自动下载待验，按无水印规范复核和 promote 后，加 `--skip-download` 续跑；不让用户逐条点下载。**
+> **🔴 本文件是视频号任务的唯一执行标准。** 微信 4.0 升级后，旧的 `wx_channels_download` 页面注入方案已彻底失效，免费全自动抓取已死。当前只有两条路：**方案 A（付费 DataXAPI，可下载视频+逐字稿）** 和 **方案 B（免费元宝，仅逐字稿）**。
 
 ---
 
-## 0. 一句话结论
+## 0. 背景：为什么旧方法死了
 
-**视频号不需要人工点下载。** `wx_channels_download` 自带完整 HTTP API，可以全自动：
-搜索账号 → 翻页拉全部视频清单（含直链 + 解密密钥）→ 直链下载 → 调 API 解密 → Whisper 转写 → 分时段 MD。
+微信 4.0 把「视频号视频清单」这一层从普通 HTTPS 改成了**私有加密协议（mmtls）**：
 
-**唯一的一次性人工动作**：PC 微信已登录，且**打开过任意视频号页面**（让工具 WebSocket 连上）。
-之后几十上百条全部自动，**用户不需要逐个点视频、点下载按钮**。
+| 旧方法（已废弃） | 死因 |
+|---|---|
+| `wx_channels_download` 页面注入 hook `finderUserPage` | 微信 4.0 改了 LiteApp SDK，注入脚本匹配不到 API |
+| MITM 抓包（SunnyNet 证书 + TUN） | 只能抓到 `finder.video.qq.com/stodownload` 的**加密视频文件**（头非 `ftyp`），解密密钥在 mmtls 清单里，抓不到 |
+| 公开预览页 `channels.weixin.qq.com` | 无 WeixinJSBridge 时一个 API 都不发 |
+| 读微信本地数据库 | `D:\xwechat_files\...\db_storage\message\*.db` 是加密 SQLite |
 
-> 历史教训：2026-09-14 之前一直误以为「必须人工点下载按钮」，让用户反复点了 3 次只拿到 1 条。
-> 实际是工具 API 没被用起来。**今后再出现「让用户点下载按钮」的行为 = 违规。**
+**结论**：免费 + 全自动 + 不碰微信 的路，微信已经在协议层面封死。
 
 ---
 
-## 1. 前置检查（每次任务开工必做）
+## 方案 A（付费 · 推荐）：DataXAPI 视频号转写 / 下载
 
-### 1.0 🔴 先问改写语气（新博主必问，在跑任何命令之前）
+**能拿到：视频逐字稿（全文 + 每句起止时间 + SRT）+ 可选下载视频文件。**
 
-用 AskUserQuestion 问一次，**拿到答案才开始下载**：
+DataXAPI（dataxapi.com）是第三方数据接口，服务端完成视频号**解密 + 语音识别**，我们不用碰视频文件。
 
-> 这个博主的改写脚本要用哪种语气？（选项：情感共鸣型 / 犀利观点型 / 干货拆解型 / 人物故事型 / 种草带货型）
+### A.1 价格（2026-12）
 
-- **每个新博主必问一次**；同一博主重复扒取沿用上次选择
-- 已确认的默认：人物榜LOOK（`sphfW8tdwQTEcfw`，人生/婚姻/低谷类）→ **情感共鸣型**
-- ❌ 不准跳过、不准自作主张套默认（2026-09-14 用户明确要求写死这条）
-- ✅ 但**下载/转写/清理全过程仍然不问**，全自动跑完
+| 接口 | 作用 | 单价 |
+|---|---|---|
+| `users/videos/list` | 账号作品列表（15/页，翻页） | $0.02/次 |
+| `videos/transcript/get` | **视频转文字逐字稿** | $0.02/次 + $0.0038/分钟 |
+| `videos/media/get` | 视频下载（文件地址 + 解密方法） | $0.02/次 |
+| `videos/get` | 视频详情（反查账号 ID） | $0.02/次 |
 
-### 1.1 工具与 API
+**一个博主（约 50 条、平均 1 分钟）全量转写 ≈ $1.5（¥10-14）**；再加下载约 ¥7。最低充值 $10（支付宝/银行卡，余额不过期）。
+
+### A.2 一次性准备（用户做，约 3 分钟）
+
+1. 打开 **https://dataxapi.com** 注册（邮箱即可，**不用绑卡**，有免费试用）
+2. 登录后拿到 **API Key**（`dx_` 开头）
+3. 充值 **$10**（控制台 → billing，支付宝/银行卡）
+4. 把 API Key 交给 Agent
+
+### A.3 跑流程（Agent 全自动）
+
+用本 skill 脚本 `scripts/wx_dataxapi.py`：
 
 ```bash
-# 1) 工具进程在不在
-tasklist | grep -i wx_video
-# 不在就后台启动
-"D:/1-workbuddy工作文件/跨境/tools/wx_channels_download/wx_video_download.exe"
-
-# 2) API 通不通
-curl -sS http://127.0.0.1:2022/api/channels/status
-# 期望：data.available = true
+python scripts/wx_dataxapi.py \
+  --nickname "周亮" \                 # 搜索关键词（≤4 字最稳，见 A.4 坑）
+  --project "D:/.../周亮视频扒取" \
+  --since 2026-10-03 \                # 只抓该日期及之后
+  --api-key "dx_..." \                # 或环境变量 DATAXAPI_API_KEY
+  [--download]                        # 加这个才下载视频文件
 ```
 
-- `available: false` → **引导用户在 PC 微信打开博主视频号主页**，然后重跑
-- API 不通（Connection refused）→ 启动工具后等 5 秒再试
-- 启动后证书丢失属正常（工具每次启动自签）；证书只影响 PC 微信侧抓包，不影响 API 调用
+脚本自动完成：找号 → 拉清单 → 时间过滤 → 逐条转写 → 生成逐字稿 MD + 总索引。
 
-**注意**：`config.yaml` 的 `download.dir` **与本文流程无关**（我们走直链下载 + 调 API 解密，不依赖工具的下载目录）。不要再去改它。
+### A.4 关键坑（必读）
 
----
+1. **不接受 sph 短号**：`sphdGinvWxnByj2` 这种「视频号 ID」不是接口要的；接口要 `v2_...@finder` 账号 ID。
+2. **找号要用短关键词**：`users/search` / `videos/search` 对 **5 字以上的中文名会报 `upstream_failed`**（DataXAPI 搜索源的通病，连「品牌出海姐Rose」也报）。正确做法：用 ≤4 字短词（如「周亮」）做视频搜索 → 拿到 export 编号 → 用 `videos/get` 反查 `author.id`。脚本 `resolve_account()` 已内置此逻辑。
+3. **接口超时给 ≥180 秒**：清单/转写接口较慢（30-90s/条），客户端超时别设太短。
+4. **下载的视频是加密的**：`videos/media/get` 返回「文件地址 + 解密方法」，需按返回的解密方法处理才是可播放 MP4（解密算法可参考开源 `ltaoo/wx_channels_download` 的 decrypt 实现）。**如果只要逐字稿，用 `transcript/get` 就够，不用管解密**——服务端已解密。
 
-## 2. 一条命令跑完全流程
+### A.5 接口速查
 
 ```bash
-"C:/Users/<你的用户名>/AppData/Local/Programs/Python/Python312/python.exe" \
-  "C:/Users/<你的用户名>/.codex/skills/博主视频全量扒取/scripts/wx_pipeline.py" \
-  --nickname "人物榜LOOK" \
-  --author  "人物榜LOOK" \
-  --spid    "sphfW8tdwQTEcfw" \
-  --project "D:/1-workbuddy工作文件/跨境/sphfW8tdwQTEcfw_视频号视频扒取" \
-  --days 7 \
-  --min-likes 100 \
-  --rewrite
+KEY="dx_..."
+# 视频搜索（找号）
+curl -G "https://api.dataxapi.com/v1/wechat_channels/videos/search" \
+  --data-urlencode "keyword=周亮" -H "Authorization: Bearer $KEY"
+# 视频详情（反查 author.id）
+curl -G "https://api.dataxapi.com/v1/wechat_channels/videos/get" \
+  --data-urlencode "id=export/xxx" -H "Authorization: Bearer $KEY"
+# 账号作品列表（翻页 cursor）
+curl -G "https://api.dataxapi.com/v1/wechat_channels/users/videos/list" \
+  --data-urlencode "id=v2_...@finder" -H "Authorization: Bearer $KEY"
+# 视频转文字逐字稿
+curl -G "https://api.dataxapi.com/v1/wechat_channels/videos/transcript/get" \
+  --data-urlencode "id=<objectId>" -H "Authorization: Bearer $KEY"
 ```
 
-| 参数 | 必填 | 说明 |
+---
+
+## 方案 B（免费）：转发给元宝提取逐字稿
+
+**只能拿到文字稿（口播文案/逐字稿），不能下载视频。**
+
+原理：腾讯元宝（AI 助手）能识别视频号视频里的口播内容。用户把视频转发给元宝，元宝返回文字稿。这条适合「只要文字、不想花钱、能接受逐条手动」的场景。
+
+### B.1 操作步骤（用户手动）
+
+1. 在**微信**里打开目标博主的视频（PC 或手机都行）
+2. 把视频**转发给元宝**（微信里的元宝小程序/公众号/好友），发一句「**提取这条视频的口播文案/逐字稿**」
+3. 元宝返回文字稿后，**复制文字**贴给 Agent（一次贴几条都行）
+4. Agent 按标准结构整理成逐字稿 MD
+
+### B.2 局限
+
+- **只能拿文字，不能下载视频文件**（二次剪辑需要视频时走方案 A）
+- 逐条手动转发，慢；微信版元宝和网页版 yuanbao.tencent.com **不同步**，网页版读不到微信里的记录
+- 元宝转写是 AI 整理稿，可能不如 DataXAPI 的逐字稿带时间轴/SRT 精确
+
+---
+
+## 两方案对比
+
+| | 方案 A（DataXAPI 付费） | 方案 B（元宝免费） |
 |---|---|---|
-| `--nickname` | ✅ | 视频号搜索关键词（能搜到该账号的名字片段） |
-| `--author` | 建议 | 博主显示名，写进 MD 头部 |
-| `--spid` | 建议 | 视频号 ID，写进 MD 头部 |
-| `--project` | ✅ | 项目根目录，不存在自动建 |
-| `--days` | 默认 365 | 只抓最近 N 天 |
-| `--all` | — | 抓全部（不加时间过滤） |
-| `--min-likes` | 默认 0 | 只保留点赞数 ≥ N 的视频 |
-| `--model` | 默认 tiny | whisper 模型；large-v3 在 hf-mirror 常 401 |
-| `--rewrite` | — | 同步生成 `04-改写脚本/` |
-| `--skip-download` | — | mp4 已下好，只跑转写 + MD |
-| `--skip-transcribe` | — | 只下载不转写 |
+| 视频文件 | ✅ 可下载（需自行解密） | ❌ 不能下载 |
+| 逐字稿 | ✅ 全文 + 每句时间 + SRT | ✅ 口播文案（无时间轴） |
+| 自动化 | ✅ Agent 全自动 | ❌ 用户逐条手动转发 |
+| 成本 | ~¥10-14/博主 | 0 |
+| 是否碰微信 | 否 | 是（转发给元宝） |
 
-**Python 环境要求**：必须用已安装 `faster-whisper` + `opencc-python-reimplemented` 的 Python 执行。当前实测可用环境：
-`C:/Users/<你的用户名>/AppData/Local/Programs/Python/Python312/python.exe`
-（managed venv `envs/default` 未装 faster-whisper，会报错）。
-安装命令：
-```bash
-C:/Users/<你的用户名>/AppData/Local/Programs/Python/Python312/python.exe -m pip install faster-whisper opencc-python-reimplemented
-```
+**默认走方案 A**（自动、可下载、有精确时间轴）；用户明确不想花钱或只要文字时才走 B。
 
 ---
 
-## 3. 流水线内部 8 步（已写死在脚本里，不要改）
+## 历史战绩（2026-12-04 实测）
 
-| # | 步骤 | 接口 / 做法 |
-|---|---|---|
-| 1 | 检查页面连接 | `GET /api/channels/status` → `data.available` |
-| 2 | 搜账号拿 username | `GET /api/channels/contact/search?keyword=<kw>` → `data.data.infoList[i].contact.username`（**v2_xxx@finder 格式**） |
-| 3 | 翻页拉全量清单 | `GET /api/channels/contact/feed/list?username=<un>&next_marker=<lastBuffer>` |
-| 4 | 时间过滤 | `createtime >= now - N days` |
-| 5 | 直链下载加密文件 | `media[0].url + media[0].urlToken`，带 Referer `https://channels.weixin.qq.com/` |
-| 6 | 解密 | `POST /api/channels/decrypt?filepath=<绝对路径>&key=<decodeKey>` |
-| 7 | Whisper 转写 | faster-whisper，tiny/int8/CPU，`language="zh"` |
-| 8 | 重建 MD + 总索引 | 按 SRT **逐段**生成 `[HH:MM:SS]` 分时段稿，繁转简 |
+| 博主 | 视频号 ID | 清单 | 结果 |
+|---|---|---|---|
+| 周亮聊品牌出海 | `sphdGinvWxnByj2` | 62 条 | 44 条（2026-10-03 后）DataXAPI 逐字稿 |
 
-**产物**：
-```
-01-视频清单/account_videos.json   全量清单（含直链 + decodeKey）
-01-视频清单/逐字稿总索引.md        按日期倒序的总入口
-02-Whisper转写/视频源文件/         N 个 mp4
-02-Whisper转写/转写结果/           N 个 srt + txt
-03-逐字稿MD/                       N 篇分时段逐字稿（繁转简）
-04-改写脚本/                       N 篇改写稿（🔴 必须 AI 亲笔写口播文案，见铁律 I）
-```
-
-**04 交付标准（缺一不可）**：
-```
-## 🎯 新标题备选      ≥3 个
-## 🪝 Hook           1 句实际写出来的开场白（不是「直接抛出…」）
-## 🎙️ 口播文案        4 段实际写出来的口播，可直接照读
-## 🎞️ 画面/字幕同步表  4 行
-## ✨ 金句            提炼改写后的句子（不是原文照抄）
-## 📝 原稿参考区       折叠块，放 03 逐字稿全文
-```
-> **验收命令**（改写主体抄自原稿的行数必须为 0）：
-> ```python
-> main4 = t4.split('<details>')[0]   # 参考区之前
-> # 统计 main4 中出现在 03 逐字稿里的行数 → 必须为 0
-> ```
-
----
-
-## 4. 🔴 七个已踩过的坑（硬约束，务必遵守）
-
-### 坑 1：翻页字段是 `lastBuffer`，不是 `lastBuff`
-- 写错 → 只能拿到第一页（15 条），看起来像「博主只有 15 条」
-- 正确：`inner.get("lastBuffer")`；`continueFlag == "0"` 或 `lastBuffer` 为空 → 停
-
-### 坑 2：username 藏在 `contact` 嵌套里
-- `infoList[i].username` 是空的
-- 正确：`infoList[i].contact.username`
-
-### 坑 3：视频直链下载下来是**加密**的
-- 文件头不是 `ftyp`，直接播不了
-- 必须 `POST /api/channels/decrypt` 解密（原地覆盖）
-
-### 坑 4：decrypt 的 key 必须放 **query 参数**
-- 放 body → 报 `key parameter is required`
-- 正确：`?filepath=<abs>&key=<int>`（key 在 `objectDesc.media[0].decodeKey`）
-
-### 坑 5：MCP 模式全废，别用
-- `wx_video_download.exe mcp` 的 tools/call 全部 `context canceled`
-- **直接 HTTP 打主服务 `http://127.0.0.1:2022` 的 `/api/channels/*`**
-- `POST /api/v1/download_task/create` 传 `{tasks:[{url}]}` 报 400「没有传入要下载的内容」→ 放弃这条路
-
-### 坑 6：旧版 `md_generator.py` **禁止使用**（已废弃并从本包移除）
-- 它会把多段 SRT **合并成一坨**（丢掉时间戳）
-- 头部还会错挂上一个项目的博主名 / 视频号 ID
-- 且被后台任务反复调用，把正确 MD 覆盖成 `<!-- AI 提炼 -->` 占位版
-- **视频号一律用 `wx_pipeline.py` 内建的 `step_md()`**；若外部项目里仍残留 `md_generator.py`，直接 `mv md_generator.py md_generator.py.disabled`
-
-### 坑 7：Python 环境必须含 `faster-whisper` + `opencc`
-- managed venv `C:/Users/<你的用户名>/.workbuddy/binaries/python/envs/default` 未装 faster-whisper，直接跑会报：`faster-whisper 未安装`
-- **解决方案**：使用系统 Python 3.12，并安装依赖：
-  ```bash
-  C:/Users/<你的用户名>/AppData/Local/Programs/Python/Python312/python.exe -m pip install faster-whisper opencc-python-reimplemented
-  ```
-- 不要临场创建新的 whisper venv，除非确认其中已装好上述两个包
-
----
-
-## 5. 补充铁律
-
-| # | 铁律 | 说明 |
-|---|---|---|
-| A | **不用用户点任何按钮** | 违反 = 返工。唯一人工动作是「PC 微信打开过视频号页面」 |
-| B | **进度用 API 结果验证，不靠用户口述** | 拉完清单打印 `total` 条数；下载完打印成功/失败数 |
-| C | **清理文件用 Python `Path.unlink()`** | bash `rm` 对含 `！？｜` 等特殊字符的文件名会**静默失败** |
-| D | **写 MD 时若 Write 工具报 "File has been modified since read"** | 先写到 `99-生成脚本/_stage.md`，再 `mv` 到目标路径 |
-| E | **Whisper tiny 会输出繁体** | 装 `opencc-python-reimplemented`，用 `OpenCC("t2s")` 转简体 |
-| F | **large-v3 在 hf-mirror 常 401** | 默认 `tiny`；tiny 错字多但可用，需要精校时再换模型 |
-| G | **下载 4GB 约 10 分钟，转写 45 条约 15 分钟** | 用后台任务跑，别前台等 |
-| H | **🔴 开工前必须先问「改写语气」，不准套默认** | **下载/转写之前**就用 AskUserQuestion 问一次，给 5 个命名选项：情感共鸣型 / 犀利观点型 / 干货拆解型 / 人物故事型 / 种草带货型。**每个新博主必问一次**（同一博主重复扒取沿用上次选择，可不再问）。边界（2026-09-14 用户原话）：「语气还是要问的，我指的是下载的转写的全过程不用问」——**执行细节全自动 ≠ 输出语气可以不问** |
-| I | **🔴🔴 04 改写稿必须 AI 亲笔写口播文案，脚本只出骨架** | `wx_pipeline.py --rewrite` 的 `step_rewrite()` **只能生成框架模板，它不是交付物**。纯规则脚本不会改写，只会「套模板 + 摘原句」，产出的 04 会 100% 复制 03 逐字稿（2026-09-14「人物榜LOOK」实测：04 正文 99-154 行全部原样抄自 03，真正新写的只有 14 行模板占位话术，被用户当场指出「和逐字稿一样」）。**正确做法**：AI 读 03 逐字稿 → 按 H 已确认的语气亲笔重写 Hook/口播/CTA/金句 → 用 `99-生成脚本/ai_rewrite_fill.py` 模式批量落盘（参考区仍放原稿全文） |
-| J | **🔴 交付前必跑 `verify_rewrite_distinct.py`，exit≠0 一票否决** | 命令见上文「04 交付标准」段。脚本已做过反向测试：喂复制品会判 FAIL（抄 4 行 / LCS 23 / 8gram 52.6% / 占位 1），喂真改写会判 PASS。**没跑过脚本的 04 一律视为未验收** |
-| K | **🔴 清理时 `uninstall` 不会关系统代理，必须手动关** | 卸载后 `ProxyEnable` 仍=1、`ProxyServer=127.0.0.1:2023` 但端口已停 → 全网超时（2026-09-15 实测）。必跑：`reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyEnable /t REG_DWORD /d 0 /f` |
-
----
-
-## 6. 已验证战绩
-
-| 博主 | 视频号 ID | 清单 | 实抓 | 成功率 |
-|---|---|---|---|---|
-| 跨境卷王 CC | `sphd1ZPmdeHel0h` | 115 条（与主页显示吻合） | 近一年 44 条 / 4.1GB | **100%，零失败** |
-| 人物榜LOOK | `sphfW8tdwQTEcfw` | 172 条 | 近 7 天 5 条 / 660MB（点赞≥100） | **100%，零失败** |
-
-耗时参考：
-- 跨境卷王 CC：下载 10 分钟 + 转写 15 分钟 → 47 个 srt → 45 篇分时段 MD（2519 段）。
-- 人物榜LOOK：下载 2 分钟 + 转写 2 分钟 → 5 个 srt → 5 篇 MD + 5 篇改写稿（610 段）。
-
----
-
-## 7. 任务收尾
-
-- 默认**保留**工具进程 + 证书（用户偏好「跑一次装一次、不主动清理」）
-- 用户说「删证书 / 清掉视频号」才执行清理：见 SKILL.md 步骤 7.1
+> 旧战绩（2026-09 通过已废弃的 wx_channels_download）：跨境卷王CC 115条/44实抓、人物榜LOOK 172条/5实抓——**该方案已随微信 4.0 失效**，仅供历史参考。

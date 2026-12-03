@@ -59,7 +59,7 @@
 
 | 平台 | 主要流程 | 使用前需要确认 |
 |---|---|---|
-| 微信视频号 | PC 微信 + 视频号工具 HTTP API + `wx_pipeline.py` | PC 微信已登录并打开过视频号；工具进程与本地服务可用 |
+| 微信视频号 | DataXAPI（付费，可下载+逐字稿）/ 元宝（免费，仅文字） | 方案 A 需 DataXAPI Key（`scripts/wx_dataxapi.py`）；方案 B 用户手动转发元宝 |
 | 小红书 | MediaCrawler + Playwright | 账号登录、视频下载配置与分批采集 |
 | 抖音 | MediaCrawler + Playwright | 扫码登录；部分播放数据或视频直链可能不可用 |
 | B站 | 搜索页面 / 单视频信息 + yt-dlp | 列表访问与下载画质权限；必要时使用登录态 |
@@ -137,7 +137,7 @@ GitHub 或海外平台无法连接时，先确认本机网络和实际可用的�
 | 软件（按需） | [XHS-Downloader](https://github.com/JoeanAmier/XHS-Downloader) · [KS-Downloader](https://github.com/JoeanAmier/KS-Downloader) | 小红书 / 快手免费本机下载 | 上游 README；Python ≥3.12；GPL-3.0；新增后端尚未逐平台部署实测 |
 | 软件（按需） | [Evil0ctal API](https://github.com/Evil0ctal/Douyin_TikTok_Download_API) · [lux](https://github.com/iawia002/lux) | 抖音本机 API / 跨平台 CLI 备用 | 按上游部署说明；免费本机运行，分别为 Apache-2.0 / MIT |
 | 软件 | [MediaCrawler](https://github.com/NanmiCoder/MediaCrawler) | 小红书、抖音、快手等采集 | 按目标平台参考与其官方说明部署 |
-| 软件 | [视频号下载工具](https://github.com/ltaoo/wx_channels_download) | 视频号列表、下载与解密 | 仅视频号任务需要；按平台参考部署并启动本地服务 |
+| 软件 | [DataXAPI](https://dataxapi.com) | 视频号列表、转写逐字稿、视频下载（微信4.0后免费方案已失效） | 仅视频号方案 A 需要，注册拿 `dx_` Key；方案 B 免费但只用元宝手动 |
 | Python 包 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 本地转写、平台视频下载 | 在选定的 Python 环境中使用 pip 安装 |
 | Python 包 | [Playwright](https://playwright.dev/python/) · [curl_cffi](https://github.com/lexiforest/curl_cffi) | 浏览器登录、部分平台请求适配 | 按平台安装；Playwright 另需安装浏览器 |
 | 素材 | 自有或获授权的博主视频 | 内容研究、转写和改写参考 | 通过有权访问的账号采集，保留来源 |
@@ -153,7 +153,7 @@ GitHub 或海外平台无法连接时，先确认本机网络和实际可用的�
 |---|---|---|
 | `scripts/collect_videos_*.py` | `BASE_DIR`、源 / 目标目录与索引路径 | 本次项目与下载目录；快手另查 `JSONL_PATH` |
 | `scripts/transcribe_with_whisper.py` | `BASE_DIR`、输入 / 输出目录、`MODEL_SIZE`、`language` | 本次素材路径、可用模型、视频实际语言；现有脚本默认 `large-v3` 和 `zh` |
-| `scripts/wx_pipeline.py` 的命令参数 | 账号、`--project`、时间与阈值、模型 | 实际视频号与本次任务条件，参数以脚本帮助为准 |
+| `scripts/wx_dataxapi.py` 的命令参数 | 账号（`--nickname`/`--finder-id`）、`--project`、`--since`、`--api-key` | 实际视频号与本次任务条件，参数以脚本帮助为准 |
 | 对应平台的本地配置 | 账号 ID、下载开关、专用登录态、代理 | 本人有权使用的账号与实际可用配置；不上传 Cookie |
 
 脚本中的示例路径不能直接复用。海外视频转写前要核对语言配置；改写语言与语气按已确认的任务要求执行。
